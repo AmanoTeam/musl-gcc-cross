@@ -2,50 +2,64 @@
 
 set -eu
 
+if [ -z "${RAIDEN_BUILD_DIRECTORY:-}" ]; then
+	declare -r build_directory='/var/tmp'
+else
+	declare -r build_directory="${RAIDEN_BUILD_DIRECTORY}"
+fi
+
+if [ -z "${RAIDEN_BUILD_PARALLEL_LEVEL:-}" ]; then
+	declare -r max_jobs='30'
+else
+	declare -r max_jobs="${RAIDEN_BUILD_PARALLEL_LEVEL}"
+fi
+
+if [ -z "${RAIDEN_RELEASE:-}" ]; then
+	declare -r gcc_major='16'
+else
+	declare -r gcc_major="${RAIDEN_RELEASE}"
+fi
+
 declare -r workdir="${PWD}"
 
 declare -r revision="$(git rev-parse --short HEAD)"
 
-declare -r toolchain_directory='/var/tmp/musl-gcc-cross'
+declare -r toolchain_directory="${build_directory}/musl-gcc-cross"
 declare -r share_directory="${toolchain_directory}/usr/local/share/musl-gcc-cross"
 
 declare -r environment="LD_LIBRARY_PATH=${toolchain_directory}/lib PATH=${PATH}:${toolchain_directory}/bin"
 
-declare -r gcc_major='16'
+declare -r gmp_tarball="${build_directory}/gmp.tar.xz"
+declare -r gmp_directory="${build_directory}/gmp"
 
-declare -r gmp_tarball='/var/tmp/gmp.tar.xz'
-declare -r gmp_directory='/var/tmp/gmp'
+declare -r mpfr_tarball="${build_directory}/mpfr.tar.xz"
+declare -r mpfr_directory="${build_directory}/mpfr-master"
 
-declare -r mpfr_tarball='/var/tmp/mpfr.tar.xz'
-declare -r mpfr_directory='/var/tmp/mpfr-master'
+declare -r mpc_tarball="${build_directory}/mpc.tar.gz"
+declare -r mpc_directory="${build_directory}/mpc-master"
 
-declare -r mpc_tarball='/var/tmp/mpc.tar.gz'
-declare -r mpc_directory='/var/tmp/mpc-master'
+declare -r isl_tarball="${build_directory}/isl.tar.xz"
+declare -r isl_directory="${build_directory}/isl-master"
 
-declare -r isl_tarball='/var/tmp/isl.tar.xz'
-declare -r isl_directory='/var/tmp/isl-master'
+declare -r binutils_tarball="${build_directory}/binutils.tar.xz"
+declare -r binutils_directory="${build_directory}/binutils"
 
-declare -r binutils_tarball='/var/tmp/binutils.tar.xz'
-declare -r binutils_directory='/var/tmp/binutils'
+declare -r gcc_tarball="${build_directory}/gcc.tar.xz"
+declare -r gcc_directory="${build_directory}/gcc-releases-gcc-${gcc_major}"
 
-declare -r gcc_tarball='/var/tmp/gcc.tar.xz'
-declare -r gcc_directory="/var/tmp/gcc-releases-gcc-${gcc_major}"
+declare -r zlib_tarball="${build_directory}/zlib-ng.tar.gz"
+declare -r zlib_directory="${build_directory}/zlib-ng-develop"
 
-declare -r zlib_tarball='/var/tmp/zlib.tar.gz'
-declare -r zlib_directory='/var/tmp/zlib-develop'
+declare -r zstd_tarball="${build_directory}/zstd.tar.gz"
+declare -r zstd_directory="${build_directory}/zstd-dev"
 
-declare -r zstd_tarball='/var/tmp/zstd.tar.gz'
-declare -r zstd_directory='/var/tmp/zstd-dev'
-
-declare -r coreutils_tarball='/var/tmp/coreutils.tar.xz'
-declare -r coreutils_directory='/var/tmp/coreutils-9.12'
+declare -r coreutils_tarball="${build_directory}/coreutils.tar.xz"
+declare -r coreutils_directory="${build_directory}/coreutils-9.12"
 
 declare -r nz_directory="${workdir}/submodules/nz"
-declare -r nz_prefix='/var/tmp/nz'
+declare -r nz_prefix="${build_directory}/nz"
 
-declare -r sysroot_tarball='/var/tmp/sysroot.tar.xz'
-
-declare -r max_jobs='30'
+declare -r sysroot_tarball="${build_directory}/sysroot.tar.xz"
 
 declare -r ccflags='-w -O2'
 declare -r linkflags='-Xlinker -s'
@@ -58,8 +72,8 @@ declare -ra targets=(
 	'aarch64-unknown-linux-musl'
 )
 
-declare -r gcc_wrapper='/var/tmp/gcc-wrapper'
-declare -r clang_wrapper='/var/tmp/clang-wrapper'
+declare -r gcc_wrapper="${build_directory}/gcc-wrapper"
+declare -r clang_wrapper="${build_directory}/clang-wrapper"
 
 declare build_nz='1'
 
@@ -226,14 +240,13 @@ if ! [ -f "${binutils_tarball}" ]; then
 	fi
 	
 	patch --directory="${binutils_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0001-Add-relative-RPATHs-to-binutils-host-tools.patch"
-	patch --directory="${binutils_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0001-Don-t-warn-about-local-symbols-within-the-globals.patch"
 	patch --directory="${binutils_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0001-ARM-Accept-unified-syntax-conditional-suffix-form-in-divided-syntax.patch"
 	patch --directory="${binutils_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0001-ELF-Accept-.rodata-.tdata-and-.tbss-section-directives-like-LLVM.patch"
 fi
 
 if ! [ -f "${zlib_tarball}" ]; then
 	curl \
-		--url 'https://github.com/madler/zlib/archive/refs/heads/develop.tar.gz' \
+		--url 'https://github.com/zlib-ng/zlib-ng/archive/develop.tar.gz' \
 		--retry '30' \
 		--retry-all-errors \
 		--retry-delay '0' \
@@ -246,8 +259,6 @@ if ! [ -f "${zlib_tarball}" ]; then
 		--directory="$(dirname "${zlib_directory}")" \
 		--extract \
 		--file="${zlib_tarball}"
-	
-	patch --directory="${zlib_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0001-Remove-versioned-SONAME-from-libz.patch"
 fi
 
 if ! [ -f "${zstd_tarball}" ]; then
@@ -304,25 +315,25 @@ if ! [ -f "${gcc_tarball}" ]; then
 		sed \
 			--in-place \
 			's/$$ORIGIN/@loader_path/g' \
-			"${workdir}/submodules/obggcc/patches/0007-Add-relative-RPATHs-to-GCC-host-tools.patch"
+			"${workdir}/submodules/obggcc/patches/gcc-16/0007-Add-relative-RPATHs-to-GCC-host-tools.patch"
 	fi
 	
 	if [[ "${CROSS_COMPILE_TRIPLET}" = *'bsd'* ]] || [[ "${CROSS_COMPILE_TRIPLET}" = *'dragonfly' ]] then
 		sed \
 			--in-place \
 			's/-Xlinker -rpath/-Xlinker -z -Xlinker origin -Xlinker -rpath/g' \
-			"${workdir}/submodules/obggcc/patches/0007-Add-relative-RPATHs-to-GCC-host-tools.patch"
+			"${workdir}/submodules/obggcc/patches/gcc-16/0007-Add-relative-RPATHs-to-GCC-host-tools.patch"
 	fi
 	
 	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/patches/0001-Fix-libgcc-build-on-musl.patch"
 	
 	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0001-Turn-Wimplicit-function-declaration-back-into-an-warning.patch"
-	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0002-Fix-libsanitizer-build-on-older-platforms.patch"
-	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0003-Change-the-default-language-version-for-C-compilation-from-std-gnu23-to-std-gnu17.patch"
+	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/gcc-16/0002-Fix-libsanitizer-build-on-older-platforms.patch"
+	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/gcc-16/0003-Change-the-default-language-version-for-C-compilation-from-std-gnu23-to-std-gnu17.patch"
 	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0004-Turn-Wimplicit-int-back-into-an-warning.patch"
 	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0005-Turn-Wint-conversion-back-into-an-warning.patch"
-	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0006-Turn-Wincompatible-pointer-types-back-into-an-warning.patch"
-	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0007-Add-relative-RPATHs-to-GCC-host-tools.patch"
+	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/gcc-16/0006-Turn-Wincompatible-pointer-types-back-into-an-warning.patch"
+	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/gcc-16/0007-Add-relative-RPATHs-to-GCC-host-tools.patch"
 	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0001-Ignore-pragma-weak-when-the-declaration-is-private-o.patch"
 	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0001-c-Accept-_Static_assert-as-a-compatibility-extension.patch"
 	patch --directory="${gcc_directory}" --strip='1' --input="${workdir}/submodules/obggcc/patches/0001-c-Accept-__thread-before-static-extern-as-a-pedantic-extension.patch"
@@ -446,24 +457,24 @@ make install
 cd "${zlib_directory}/build"
 rm --force --recursive ./*
 
-../configure \
-	--host="${CROSS_COMPILE_TRIPLET}" \
-	--prefix="${toolchain_directory}" \
-	CFLAGS="${ccflags}" \
-	CXXFLAGS="${ccflags}" \
-	LDFLAGS="${linkflags}"
+cmake \
+	-S "${zlib_directory}" \
+	-B "${PWD}" \
+	-DCMAKE_INSTALL_PREFIX="${toolchain_directory}" \
+	-DCMAKE_PLATFORM_NO_VERSIONED_SONAME='ON' \
+	-DZLIB_COMPAT='ON' \
+	-DBUILD_SHARED_LIBS='ON' \
+	-DBUILD_TESTING='OFF'
 
-make all --jobs
-make install
-
-unlink "${toolchain_directory}/lib/libz.a"
+cmake --build "${PWD}" -- --jobs
+cmake --install "${PWD}" --strip
 
 [ -d "${coreutils_directory}/build" ] || mkdir "${coreutils_directory}/build"
 
 cd "${coreutils_directory}/build"
 
 CC= CXX= AR= RANLIB= ../configure \
-	--prefix='/var/tmp' \
+	--prefix="${build_directory}" \
 	CFLAGS="${ccflags}" \
 	CXXFLAGS="${ccflags}" \
 	LDFLAGS="${linkflags}"
@@ -518,11 +529,11 @@ if (( build_nz )); then
 	rmdir "${nz_prefix}/lib"
 fi
 
-printf '%s\n' '#!/bin/bash' '/var/tmp/bin/ln --symbolic --relative \"\${@}\"' > '/var/tmp/ln'
+printf '%s\n' '#!/bin/bash' "${build_directory}/bin/ln --symbolic --relative \"\$@\"" > "${build_directory}/ln"
 
-chmod +x '/var/tmp/ln'
+chmod +x "${build_directory}/ln"
 
-export PATH="/var/tmp:${PATH}"
+export PATH="${build_directory}:${PATH}"
 
 if [[ "${CROSS_COMPILE_TRIPLET}" = 'arm'*'-android'* ]] || [[ "${CROSS_COMPILE_TRIPLET}" = 'i686-'*'-android'* ]] || [[ "${CROSS_COMPILE_TRIPLET}" = 'mipsel-'*'-android'* ]]; then
 	export \
@@ -583,6 +594,8 @@ for target in "${targets[@]}"; do
 		--extract \
 		--file="${sysroot_tarball}"
 	
+	[ -f "${toolchain_directory}/${triplet}/include/stdio.h" ]
+
 	unlink "${sysroot_tarball}"
 	
 	[ -d "${binutils_directory}/build" ] || mkdir "${binutils_directory}/build"
@@ -703,7 +716,7 @@ for target in "${targets[@]}"; do
 		CXXFLAGS_FOR_TARGET="${ccflags} ${linkflags}" \
 		gcc_cv_objdump="${CROSS_COMPILE_TRIPLET}-objdump" \
 		all --jobs="${max_jobs}"
-	make install
+	env ${args} make install
 	
 	# cat "${workdir}/submodules/obggcc/patches/c++config.h" >> "${toolchain_directory}/${triplet}/include/c++/${gcc_major}/${triplet}/bits/c++config.h"
 	

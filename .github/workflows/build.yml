@@ -1,9 +1,21 @@
 name: Build
 
 on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    branches:
+        - '**'
   push:
     branches:
         - '**'
+
+permissions: write-all
+
+env:
+    RAIDEN_BUILD_DIRECTORY: /var/tmp
+    RAIDEN_BUILD_PARALLEL_LEVEL: 20
+    RAIDEN_RELEASE: 16
 
 jobs:
   native-build:
@@ -16,6 +28,10 @@ jobs:
     - name: Checkout submodules
       run: |
         git -C submodules/nz submodule update --init --depth=1
+    - name: Install required dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install build-essential autoconf libtool gperf zsh
     - name: Install CMake
       run: |
         declare -r CMAKE_TAG='nightly'
@@ -33,7 +49,7 @@ jobs:
       id: check-cache
       uses: actions/cache@main
       with:
-        key: gcc-16
+        key: 'cache-${{ env.RAIDEN_RELEASE }}'
         lookup-only: true
         path: |
           /var/tmp/x86_64-linux-gnu.tar.xz
@@ -42,29 +58,46 @@ jobs:
       if: ${{ steps.check-cache.outputs.cache-hit != 'true' }}
       run: |
         bash './build.sh' 'native'
+    - name: Create logs
+      if: always()
+      run: |
+        declare logs=''
+        
+        while read file; do
+            logs+="${file} "
+        done <<< $(find "${RAIDEN_BUILD_DIRECTORY}/"*"/build" -wholename '*/config.log')
+        
+        tar --create --file=- ${logs} | xz --threads='0' --compress -9 > '/var/tmp/logs.tar.xz'
+    - name: Upload logs
+      if:  always()
+      uses: actions/upload-artifact@main
+      with:
+        name: logs
+        if-no-files-found: error
+        path: |
+            /var/tmp/logs.tar.xz
     - name: Generate tarball
       if: ${{ steps.check-cache.outputs.cache-hit != 'true' }}
       run: |
         declare tarball_filename='/var/tmp/x86_64-linux-gnu.tar.xz'
-        tar --directory='/var/tmp' --create --file=- 'musl-gcc-cross' | xz --threads='0' --compress -9 > "${tarball_filename}"
+        tar --directory='${{ env.RAIDEN_BUILD_DIRECTORY }}' --create --file=- 'musl-gcc-cross' | xz --threads='0' --compress -9 > "${tarball_filename}"
         sha256sum "${tarball_filename}" | sed 's|/var/tmp/||' > "${tarball_filename}.sha256"
-    - name: Upload artifact
-      if: ${{ steps.check-cache.outputs.cache-hit != 'true' }}
-      uses: actions/upload-artifact@main
-      with:
-        name: native-toolchain
-        if-no-files-found: error
-        path: |
-          /var/tmp/x86_64-linux-gnu.tar.xz
-          /var/tmp/x86_64-linux-gnu.tar.xz.sha256
     - name: Cache artifact
       if: ${{ steps.check-cache.outputs.cache-hit != 'true' }}
       uses: actions/cache@main
       with:
-        key: gcc-16
+        key: 'cache-${{ env.RAIDEN_RELEASE }}'
         path: |
           /var/tmp/x86_64-linux-gnu.tar.xz
           /var/tmp/x86_64-linux-gnu.tar.xz.sha256
+    - name: Upload artifact
+      uses: actions/upload-artifact@main
+      if: ${{ steps.check-cache.outputs.cache-hit != 'true' }}
+      with:
+        name: 'bootstrap'
+        if-no-files-found: error
+        path: |
+          /var/tmp/x86_64-linux-gnu.tar.xz
   
   cross-build:
     name: 'Cross build'
@@ -133,11 +166,11 @@ jobs:
     - name: Install required dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install build-essential autoconf libtool zsh
+        sudo apt-get install build-essential autoconf libtool gperf zsh
     - name: Restore from cache
       uses: actions/cache@main
       with:
-        key: gcc-16
+        key: 'cache-${{ env.RAIDEN_RELEASE }}'
         fail-on-cache-miss: true
         path: |
           /var/tmp/x86_64-linux-gnu.tar.xz
@@ -236,20 +269,39 @@ jobs:
             source "${DARWIN_HOME}/build/autotools/${{ matrix.target }}.sh"
         fi
         
-        bash './build.sh' '${{ matrix.target }}'
+        echo "CROSS_COMPILE_TRIPLET=${CROSS_COMPILE_TRIPLET}" >> "${GITHUB_ENV}"
+
+        bash './build.sh' "${CROSS_COMPILE_TRIPLET}"
+    - name: Create logs
+      if: always()
+      run: |
+        declare logs=''
+        
+        while read file; do
+            logs+="${file} "
+        done <<< $(find "${RAIDEN_BUILD_DIRECTORY}/"*"/build" -wholename '*.log' -o -wholename '*.yaml' -o -wholename '*Makefile')
+        
+        tar --create --file=- ${logs} | xz --threads='0' --compress -9 > '/var/tmp/logs.tar.xz'
+    - name: Upload logs
+      if:  always()
+      uses: actions/upload-artifact@main
+      with:
+        name: ${{ matrix.target }}-logs
+        if-no-files-found: error
+        path: |
+            /var/tmp/logs.tar.xz
     - name: Generate tarball
       run: |
-        declare tarball_filename='/var/tmp/${{ matrix.target }}.tar.xz'
-        tar --directory='/var/tmp' --create --file=- 'musl-gcc-cross' | xz --threads='0' --compress -9 > "${tarball_filename}"
+        declare tarball_filename='/var/tmp/${{ env.CROSS_COMPILE_TRIPLET }}.tar.xz'
+        tar --directory='${{ env.RAIDEN_BUILD_DIRECTORY }}' --create --file=- 'musl-gcc-cross' | xz --threads='0' --extreme --memlimit-compress='100%' --compress -9 > "${tarball_filename}"
         sha256sum "${tarball_filename}" | sed 's|/var/tmp/||' > "${tarball_filename}.sha256"
     - name: Upload artifact
       uses: actions/upload-artifact@main
       with:
-        name: ${{ matrix.target }}
+        name: ${{ env.CROSS_COMPILE_TRIPLET }}
         if-no-files-found: error
         path: |
-          /var/tmp/${{ matrix.target }}.tar.xz
-          /var/tmp/${{ matrix.target }}.tar.xz.sha256
+          /var/tmp/${{ env.CROSS_COMPILE_TRIPLET }}.*
 
   release:
     needs: cross-build
@@ -261,12 +313,12 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@master
         with:
-          tag_name: gcc-16
-          name: GCC 16
+          tag_name: 'gcc-${{ env.RAIDEN_RELEASE }}'
+          name: 'GCC ${{ env.RAIDEN_RELEASE }}'
           files: ./*/*-unknown-*.tar.xz*
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
-          body: "* Update to GCC 16"
+          body: "* Update to GCC ${{ env.RAIDEN_RELEASE }}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
