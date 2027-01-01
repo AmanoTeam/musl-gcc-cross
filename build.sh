@@ -710,6 +710,8 @@ for target in "${targets[@]}"; do
 	
 	make all --jobs
 	make install
+	unset OBGGCC_LTO
+	unset RAIDEN_LTO
 	
 	if ! (( is_native )); then
 		extra_configure_flags+=" --with-cross-host=${CROSS_COMPILE_TRIPLET}"

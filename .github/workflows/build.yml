@@ -185,6 +185,8 @@ jobs:
             # tar --directory="$(dirname "${RAIDEN_TARBALL}")" --extract --file="${RAIDEN_TARBALL}"
             
             # export RAIDEN_HOME='/var/tmp/musl-gcc-cross'
+            export RAIDEN_LTO='full'
+            
             export PATH="${RAIDEN_HOME}/bin:${PATH}"
             
             source "${PWD}/tools/dev/autotools/${{ matrix.target }}.sh"
@@ -195,6 +197,8 @@ jobs:
             
             curl --connect-timeout '10' --retry '15' --retry-all-errors --fail --silent --location --url "${OBGGCC_URL}" --output "${OBGGCC_TARBALL}"
             tar --directory="$(dirname "${OBGGCC_TARBALL}")" --extract --file="${OBGGCC_TARBALL}"
+            
+            export OBGGCC_LTO='full'
             
             export OBGGCC_HOME='/var/tmp/obggcc'
             export PATH="${OBGGCC_HOME}/bin:${PATH}"
