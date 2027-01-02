@@ -96,6 +96,8 @@ declare -ra symlink_tools=(
 declare ccflags='-w -O2 -ffunction-sections -fdata-sections'
 declare linkflags='-Xlinker -s'
 
+declare -r target_ccflags="${ccflags} ${linkflags}"
+
 declare -ra targets=(
 	'i386-unknown-linux-musl'
 	'x86_64-unknown-linux-musl'
@@ -872,8 +874,8 @@ for target in "${targets[@]}"; do
 	fi
 	
 	env ${args} make \
-		CFLAGS_FOR_TARGET="${ccflags} ${linkflags}" \
-		CXXFLAGS_FOR_TARGET="${ccflags} ${linkflags}" \
+		CFLAGS_FOR_TARGET="${target_ccflags}" \
+		CXXFLAGS_FOR_TARGET="${target_ccflags}" \
 		gcc_cv_objdump="${host}-objdump" \
 		all --jobs="${max_jobs}"
 	env ${args} make install
